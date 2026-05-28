@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>週間お掃除スケジュール</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: linear-gradient(135deg, #0c4a6e 0%, #155e75 50%, #67e8f9 100%); min-height: 100vh; }
+  @keyframes ripple { 0% { transform: scale(0); opacity: 0.8; } 100% { transform: scale(4); opacity: 0; } }
+  .ripple { position: absolute; border-radius: 50%; background: rgba(103, 232, 249, 0.7); animation: ripple 0.7s linear; pointer-events: none; }
+  .check-pop { animation: pop 0.3s ease; }
+  @keyframes pop { 0% { transform: scale(1); } 50% { transform: scale(1.3); } 100% { transform: scale(1); } }
+</style>
+</head>
+<body class="text-cyan-50">
+<div class="max-w-5xl mx-auto p-4 sm:p-6">
+  <header class="mb-6 text-center">
+    <h1 class="text-3xl sm:text-4xl font-bold text-cyan-100 drop-shadow">週間お掃除スケジュール</h1>
+    <p class="text-cyan-200 mt-2">曜日ごとにタスクと担当者を管理し、完遂率を可視化します</p>
+  </header>
+
+  <section class="bg-sky-950/60 backdrop-blur rounded-xl p-4 mb-6 border border-cyan-700">
+    <div class="flex flex-wrap items-center gap-3 mb-3">
+      <h2 class="text-xl font-semibold text-cyan-200">今週の進捗</h2>
+      <div class="ml-auto flex items-center gap-3">
+        <div class="text-cyan-100">完遂率: <span id="rate" class="text-2xl font-bold text-cyan-300">0%</span></div>
+        <button id="archive" aria-label="今週分を履歴に保存" class="bg-cyan-700 hover:bg-cyan-600 px-3 py-2 rounded text-sm">履歴へ保存</button>
+        <button id="reset" aria-label="今週のチェックをリセット" class="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded text-sm">リセット</button>
+      </div>
+    </div>
+    <div class="w-full bg-sky-900 rounded-full h-3 overflow-hidden">
+      <div id="bar" class="bg-gradient-to-r from-cyan-400 to-sky-300 h-3 transition-all duration-500" style="width:0%"></div>
+    </div>
+  </section>
+
+  <section class="bg-sky-950/60 backdrop-blur rounded-xl p-4 mb-6 border border-cyan-700">
+    <h2 class="text-xl font-semibold text-cyan-200 mb-3">タスク追加</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+      <input id="task-name" type="text" aria-label="タスク名" placeholder="例: 浴室のカビ取り" class="bg-sky-900 border border-cyan-700 rounded px-3 py-2 text-cyan-50 placeholder-cyan-400 sm:col-span-2">
+      <select id="task-area" aria-label="場所" class="bg-sky-900 border border-cyan-700 rounded px-3 py-2 text-cyan-50">
+        <option value="リビング">リビング</option>
+        <option value="キッチン">キッチン</option>
+        <option value="バス">バス</option>
+        <option value="トイレ">トイレ</option>
+        <option value="玄関">玄関</option>
+        <option value="寝室">寝室</option>
+        <option value="その他">その他</option>
+      </select>
+      <select id="task-day" aria-label="曜日" class="bg-sky-900 border border-cyan-700 rounded px-3 py-2 text-cyan-50">
+        <option value="0">日</option><option value="1">月</option><option value="2">火</option>
+        <option value="3">水</option><option value="4">木</option><option value="5">金</option><option value="6">土</option>
+      </select>
+      <input id="task-owner" type="text" aria-label="担当者" placeholder="担当者" class="bg-sky-900 border border-cyan-700 rounded px-3 py-2 text-cyan-50 placeholder-cyan-400 sm:col-span-3">
+      <button id="add-task" aria-label="タスクを追加" class="bg-cyan-600 hover:bg-cyan-500 rounded px-4 py-2 font-semibold">追加</button>
+    </div>
+  </section>
+
+  <section aria-live="polite" id="week-grid" class="grid grid-cols-1 md:grid-cols-7 gap-3 mb-6"></section>
+
+  <section class="bg-sky-950/60 backdrop-blur rounded-xl p-4 border border-cyan-700">
+    <h2 class="text-xl font-semibold text-cyan-200 mb-3">履歴</h2>
+    <ul id="history" class="space-y-2 text-cyan-100"></ul>
+  </section>
+</div>
+
+<script>
+  const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  const KEY_TASKS = 'cleaning-schedule-weekly:tasks';
+  const KEY_LOGS = 'cleaning-schedule-weekly:weekLogs';
+  const DAYS = ['日','月','火','水','木','金','土'];
+  const DEFAULT_TASKS = [
+    { id: 't1', name: 'リビング掃除機', area: 'リビング', day: 1, owner: '', done: false },
+    { id: 't2', name: 'キッチン排水口', area: 'キッチン', day: 2, owner: '', done: false },
+    { id: 't3', name: '浴室カビ取り', area: 'バス', day: 3, owner: '', done: false },
+    { id: 't4', name: 'トイレ清掃', area: 'トイレ', day: 4, owner: '', done: false },
+    { id: 't5', name: '玄関掃き掃除', area: '玄関', day: 5, owner: '', done: false },
+    { id: 't6', name: '寝室シーツ交換', area: '寝室', day: 6, owner: '', done: false },
+    { id: 't7', name: '冷蔵庫整理', area: 'キッチン', day: 0, owner: '', done: false }
+  ];
+
+  let tasks = load(KEY_TASKS, DEFAULT_TASKS);
+  let logs = load(KEY_LOGS, []);
+
+  function load(k, fb) { try { return JSON.parse(localStorage.getItem(k)) ?? fb; } catch { return fb; } }
+  function save() { localStorage.setItem(KEY_TASKS, JSON.stringify(tasks)); localStorage.setItem(KEY_LOGS, JSON.stringify(logs)); }
+
+  function render() {
+    const grid = document.getElementById('week-grid');
+    grid.textContent = '';
+    DAYS.forEach((d, di) => {
+      const col = document.createElement('div');
+      col.className = 'bg-sky-900/70 rounded-lg p-3 border border-cyan-800 min-h-[120px]';
+      const header = document.createElement('div');
+      header.className = 'flex items-center justify-between mb-2';
+      header.innerHTML = `<h3 class="font-bold text-cyan-200">${d}</h3>`;
+      col.appendChild(header);
+      const list = document.createElement('ul');
+      list.className = 'space-y-2';
+      tasks.filter(t => Number(t.day) === di).forEach(t => {
+        const li = document.createElement('li');
+        li.className = 'bg-sky-950 rounded p-2 relative overflow-hidden flex items-start gap-2';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = !!t.done;
+        cb.setAttribute('aria-label', `${t.name} 完了`);
+        cb.className = 'mt-1 accent-cyan-400 w-4 h-4';
+        cb.addEventListener('change', (e) => {
+          t.done = cb.checked;
+          if (cb.checked) {
+            const r = document.createElement('span');
+            r.className = 'ripple';
+            r.style.left = (e.offsetX || 10) + 'px';
+            r.style.top = (e.offsetY || 10) + 'px';
+            r.style.width = '20px'; r.style.height = '20px';
+            li.appendChild(r);
+            setTimeout(() => r.remove(), 700);
+            li.classList.add('check-pop');
+            setTimeout(() => li.classList.remove('check-pop'), 300);
+          }
+          save(); updateRate();
+        });
+        const txt = document.createElement('div');
+        txt.className = 'flex-1';
+        const nm = document.createElement('div');
+        nm.className = 'text-cyan-50 font-medium' + (t.done ? ' line-through opacity-60' : '');
+        nm.textContent = t.name;
+        const meta = document.createElement('div');
+        meta.className = 'text-xs text-cyan-300';
+        meta.textContent = `${t.area}${t.owner ? ' / '+t.owner : ''}`;
+        txt.appendChild(nm); txt.appendChild(meta);
+        const del = document.createElement('button');
+        del.textContent = '×';
+        del.setAttribute('aria-label', `${t.name} を削除`);
+        del.className = 'text-cyan-400 hover:text-red-300';
+        del.addEventListener('click', () => { tasks = tasks.filter(x => x.id !== t.id); save(); render(); });
+        li.appendChild(cb); li.appendChild(txt); li.appendChild(del);
+        list.appendChild(li);
+      });
+      col.appendChild(list);
+      grid.appendChild(col);
+    });
+    updateRate();
+    renderHistory();
+  }
+
+  function updateRate() {
+    const total = tasks.length;
+    const done = tasks.filter(t => t.done).length;
+    const r = total ? Math.round(done/total*100) : 0;
+    document.getElementById('rate').textContent = r + '%';
+    document.getElementById('bar').style.width = r + '%';
+  }
+
+  function renderHistory() {
+    const ul = document.getElementById('history');
+    ul.textContent = '';
+    if (!logs.length) {
+      const li = document.createElement('li');
+      li.className = 'text-cyan-300';
+      li.textContent = '履歴はまだありません';
+      ul.appendChild(li);
+      return;
+    }
+    logs.slice().reverse().slice(0, 10).forEach(l => {
+      const li = document.createElement('li');
+      li.className = 'bg-sky-900/70 rounded p-2';
+      li.textContent = `${l.date} — 完遂率 ${l.rate}% (${l.done}/${l.total})`;
+      ul.appendChild(li);
+    });
+  }
+
+  document.getElementById('add-task').addEventListener('click', () => {
+    const name = document.getElementById('task-name').value.trim();
+    if (!name) return;
+    tasks.push({
+      id: 't' + Date.now(),
+      name,
+      area: document.getElementById('task-area').value,
+      day: Number(document.getElementById('task-day').value),
+      owner: document.getElementById('task-owner').value.trim(),
+      done: false
+    });
+    document.getElementById('task-name').value = '';
+    document.getElementById('task-owner').value = '';
+    save(); render();
+  });
+
+  document.getElementById('archive').addEventListener('click', () => {
+    const total = tasks.length;
+    const done = tasks.filter(t => t.done).length;
+    const r = total ? Math.round(done/total*100) : 0;
+    logs.push({ date: new Date().toLocaleDateString('ja-JP'), rate: r, done, total });
+    tasks.forEach(t => t.done = false);
+    save(); render();
+  });
+
+  document.getElementById('reset').addEventListener('click', () => {
+    tasks.forEach(t => t.done = false);
+    save(); render();
+  });
+
+  render();
+</script>
+</body>
+</html>
